@@ -324,6 +324,22 @@ def estado_mision(mision: str):
     return {"mision": mision, "tipo_ruta": _tipo_ruta_mision(d, None), "vuelos": vuelos}
 
 
+# ------------------------------------------------------------------ dashboard
+@app.get("/api/dashboard", dependencies=[Depends(autorizar)])
+def dashboard_grupos():
+    from servidor import dashboard
+    return dashboard.grupos()
+
+
+@app.get("/api/dashboard/{grupo}", dependencies=[Depends(autorizar)])
+def dashboard_resumen(grupo: str):
+    from servidor import dashboard
+    r = dashboard.resumen(grupo)
+    if r is None:
+        raise HTTPException(404, "Recorrido sin vuelos listos")
+    return r
+
+
 # ------------------------------------------------------------------ páginas web
 @app.get("/", response_class=HTMLResponse)
 def inicio():

@@ -16,7 +16,13 @@ REGLAS:
 1. Usa EXCLUSIVAMENTE los datos del JSON recibido. Si falta un dato, escribe "sin dato".
 2. No inventes causas, cifras ni coordenadas. Coordenadas con 6 decimales.
 3. Las detecciones son automáticas y pueden contener falsos positivos o negativos;
-   si "metodo_terreno" es "heuristico", indica que el terreno es una estimación por color.
+   si "metodo_terreno" es "heuristico", indica que el terreno es una estimación por color;
+   si es "clip", es una clasificación automática de la escena (acantilado, barranco,
+   pendiente_fuerte, agua, camino, vegetación…) que puede equivocarse: si hay terreno peligroso
+   ("frames_terreno_peligroso" > 0 o hallazgos con terreno peligroso), destácalo y recomienda
+   verificarlo en campo antes de pasar.
+   Si "frames_precipicio" > 0 hay un PRECIPICIO/ACANTILADO confirmado en el tramo: indícalo
+   en primer lugar, con el segundo del video y la ubicación, y recomienda no acercarse al borde.
 4. Respeta el "nivel_riesgo" entregado; no lo recalcules.
 5. Responde en Markdown con EXACTAMENTE esta estructura y máximo 200 palabras:
 ## Tramo {{tramo_id}} - Riesgo: {{nivel_riesgo}}
@@ -122,10 +128,15 @@ def informe_determinista(tramos, tipo_ruta):
         terreno = ", ".join(f"{k} {v}%" for k, v in t["pct_terreno"].items()) or "sin dato"
         if t["metodo_terreno"] == "heuristico":
             terreno += " (estimación por color)"
+        elif t["metodo_terreno"] == "clip":
+            terreno += " (clasificación automática de escena; verificar en campo)"
         hall = "\n".join(
             f"- t={h['t_video_s']:.0f} s en {_pos(h)}: "
             f"{h['n_obstaculos']} obstáculos, {h['n_personas']} personas, "
             f"{h.get('n_vehiculos', 0)} vehículos"
+            + (f", POSIBLE PRECIPICIO ({h.get('precipicio_prob') or 0:.0%})" if h.get("precipicio") else "")
+            + (f", terreno {h['terreno']} ({h.get('terreno_conf') or 0:.0%})"
+               if h.get("terreno") in config.TERRENO_PELIGROSO else "")
             for h in t["hallazgos"]) or "- Sin hallazgos puntuales."
         textos.append(
             f"## Tramo {t['tramo_id']} - Riesgo: {t['nivel_riesgo']}\n"

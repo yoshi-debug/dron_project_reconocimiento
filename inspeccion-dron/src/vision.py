@@ -31,8 +31,16 @@ class Analizador:
             self.detector_propio = False
 
         self.clasificador = None
+        self.clip = None
         if config.RUTA_CLASIFICADOR.exists():
             self.clasificador = YOLO(str(config.RUTA_CLASIFICADOR))
+        elif config.TERRENO_METODO == "clip":
+            try:
+                from src.terreno_clip import ClasificadorTerrenoCLIP
+                self.clip = ClasificadorTerrenoCLIP()
+                print("Terreno: clasificación de escena con OpenCLIP (acantilado, barranco, pendiente…).")
+            except Exception as e:
+                print(f"AVISO: OpenCLIP no disponible ({type(e).__name__}: {e}); se usa la heurística de color.")
         else:
             print("AVISO: no hay clasificador de terreno; se usa la heurística de color.")
 
@@ -48,8 +56,9 @@ class Analizador:
         n_obst = sum(n for c, n in conteo.items() if c in config.CLASES_OBSTACULO)
         n_pers = sum(n for c, n in conteo.items() if c in config.CLASES_PERSONA)
         n_veh = sum(n for c, n in conteo.items() if c in config.CLASES_VEHICULO)
-        terreno, t_conf, metodo = self._terreno(frame)
-        hay_algo = (n_obst + n_pers + n_veh) > 0
+        terreno, t_conf, metodo, p_prec = self._terreno(frame)
+        peligro = terreno in config.TERRENO_PELIGROSO or (p_prec or 0) >= config.UMBRAL_PRECIPICIO
+        hay_algo = (n_obst + n_pers + n_veh) > 0 or peligro
         return {
             "conteo": dict(conteo),
             "n_obstaculos": n_obst,
@@ -58,11 +67,29 @@ class Analizador:
             "aglomeracion": n_pers >= config.UMBRAL_AGLOMERACION,   # regla de negocio
             "conf_max": conf_max,
             "terreno": terreno, "terreno_conf": t_conf, "terreno_metodo": metodo,
-            "anotado": r.plot() if hay_algo else None,   # imagen con cajas (solo si hay hallazgos)
+            "precipicio_prob": p_prec,
+            "anotado": self._anotar(r.plot(), terreno, t_conf, p_prec) if hay_algo else None,
         }
 
+    @staticmethod
+    def _anotar(img, terreno, conf, p_prec=None):
+        """Rótulo de terreno peligroso / precipicio sobre la imagen (además de las cajas de YOLO)."""
+        texto = None
+        if (p_prec or 0) >= config.UMBRAL_PRECIPICIO:
+            texto = f"POSIBLE PRECIPICIO ({p_prec:.0%})"
+        elif terreno in config.TERRENO_PELIGROSO:
+            texto = f"TERRENO: {terreno.upper()} ({conf:.0%})"
+        if texto:
+            cv2.rectangle(img, (0, img.shape[0] - 46), (min(img.shape[1], 24 + 19 * len(texto)), img.shape[0]),
+                          (0, 0, 200), -1)
+            cv2.putText(img, texto, (12, img.shape[0] - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
+        return img
+
     def _terreno(self, frame):
+        if self.clip is not None:
+            clase, conf, p_prec = self.clip.analizar(frame)
+            return clase, conf, "clip", p_prec
         if self.clasificador is None:
-            return terreno_heuristico(frame)
+            return (*terreno_heuristico(frame), None)
         r = self.clasificador.predict(frame, imgsz=224, verbose=False)[0]
-        return r.names[int(r.probs.top1)].lower(), float(r.probs.top1conf), "modelo"
+        return r.names[int(r.probs.top1)].lower(), float(r.probs.top1conf), "modelo", None

@@ -5,82 +5,155 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Reconocimiento de rutas</title>
 <style>
-  :root { --bg:#f6f7f9; --card:#fff; --tx:#1d2430; --mut:#5d6675; --bd:#dde1e7; --ac:#1f6feb;
-          --ok:#1a7f37; --err:#cf222e; --warn:#9a6700; }
+  :root {
+    color-scheme: light;
+    --bg:#f6f6f3; --card:#ffffff; --tx:#0b0b0b; --tx2:#52514e; --mut:#77766f; --bd:#e2e1dc; --grid:#ecebe6;
+    --ac:#2a78d6; --serie:#2a78d6;
+    --bajo:#0ca30c; --medio:#fab219; --alto:#d03b3b; --sin:#b4b3ad;
+    --ok:#0f7b0f; --err:#c62f2f; --warn:#8a5a00;
+  }
   @media (prefers-color-scheme: dark) {
-    :root { --bg:#14171c; --card:#1c2027; --tx:#e4e7eb; --mut:#9aa3af; --bd:#2f353f; --ac:#4c8dff;
-            --ok:#3fb950; --err:#f85149; --warn:#d29922; }
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --bg:#121211; --card:#1a1a19; --tx:#f0efec; --tx2:#c3c2b7; --mut:#9a998f; --bd:#33332f; --grid:#2a2a27;
+      --ac:#3987e5; --serie:#3987e5; --sin:#5a5954;
+      --ok:#3fb950; --err:#f07070; --warn:#e0a63a;
+    }
   }
   * { box-sizing: border-box; }
-  body { margin:0; font:16px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--tx); }
-  main { max-width:760px; margin:auto; padding:16px; }
-  h1 { font-size:1.4rem; margin:.4rem 0 1rem; }
-  section { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:16px; margin-bottom:16px; }
-  label { display:block; font-weight:600; margin:.7rem 0 .25rem; font-size:.92rem; }
-  small { color:var(--mut); font-weight:400; }
-  input, select { width:100%; padding:9px; border:1px solid var(--bd); border-radius:7px;
-                  background:var(--bg); color:var(--tx); font:inherit; }
-  button { margin-top:1rem; width:100%; padding:11px; border:0; border-radius:8px; background:var(--ac);
-           color:#fff; font:600 1rem system-ui; cursor:pointer; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--tx); }
+  main { max-width:1180px; margin:auto; padding:16px; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:4px 0 14px; }
+  h1 { font-size:1.35rem; margin:0; }
+  h2 { font-size:1rem; margin:0 0 10px; }
+  nav button { margin:0; width:auto; padding:7px 14px; border:1px solid var(--bd); background:var(--card); color:var(--tx);
+               font:600 .9rem system-ui; border-radius:8px; cursor:pointer; }
+  nav button[aria-selected="true"] { background:var(--ac); border-color:var(--ac); color:#fff; }
+  section, .card { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:16px; margin-bottom:14px; }
+  small, .mut { color:var(--tx2); font-weight:400; }
+  a { color:var(--ac); }
+  label { display:block; font-weight:600; margin:.7rem 0 .25rem; font-size:.9rem; }
+  input, select { width:100%; padding:9px; border:1px solid var(--bd); border-radius:8px; background:var(--bg); color:var(--tx); font:inherit; }
+  button.prim { margin-top:1rem; width:100%; padding:11px; border:0; border-radius:8px; background:var(--ac); color:#fff; font:600 1rem system-ui; cursor:pointer; }
   button:disabled { opacity:.6; }
   .fila { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  @media (max-width:520px) { .fila { grid-template-columns:1fr; } }
-  #msg { margin-top:.7rem; font-size:.92rem; }
-  .vuelo { border-top:1px solid var(--bd); padding:10px 0; }
-  .vuelo:first-child { border-top:0; }
-  .top { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  @media (max-width:560px) { .fila { grid-template-columns:1fr; } }
+  progress { width:100%; height:8px; }
+  .vuelo { border-top:1px solid var(--bd); padding:10px 0; } .vuelo:first-child { border-top:0; }
+  .top { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:center; }
   .est { font-size:.82rem; font-weight:600; }
   .listo { color:var(--ok); } .error { color:var(--err); } .pend { color:var(--warn); }
-  progress { width:100%; height:8px; }
-  a { color:var(--ac); }
+
+  /* ---------------- panel */
+  .selector { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:14px; }
+  .selector select { width:auto; min-width:260px; max-width:100%; }
+  .veredicto { display:grid; grid-template-columns:auto 1fr; gap:14px; align-items:start; border-left:6px solid var(--sin); }
+  .veredicto.recomendable { border-left-color:var(--bajo); } .veredicto.precaucion { border-left-color:var(--medio); }
+  .veredicto.no_recomendable { border-left-color:var(--alto); }
+  .icono { width:44px; height:44px; border-radius:50%; display:grid; place-items:center; font:700 1.4rem system-ui; color:#fff; background:var(--sin); }
+  .recomendable .icono { background:var(--bajo); } .precaucion .icono { background:var(--medio); color:#3a2a00; }
+  .no_recomendable .icono { background:var(--alto); }
+  .veredicto h2 { font-size:1.25rem; margin:2px 0 6px; }
+  .veredicto ul { margin:4px 0 0; padding-left:18px; } .veredicto li { margin:2px 0; }
+  .avisos { margin-top:8px; font-size:.85rem; color:var(--tx2); }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:10px; margin-bottom:14px; }
+  .kpi { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:12px 14px; }
+  .kpi .et { font-size:.78rem; color:var(--tx2); text-transform:uppercase; letter-spacing:.03em; }
+  .kpi .v { font:600 1.65rem/1.15 system-ui; margin:4px 0 2px; font-variant-numeric:tabular-nums; }
+  .kpi .d { font-size:.8rem; color:var(--tx2); }
+  .grid2 { display:grid; grid-template-columns:3fr 2fr; gap:14px; }
+  @media (max-width:860px) { .grid2 { grid-template-columns:1fr; } }
+  .leyenda { display:flex; gap:14px; flex-wrap:wrap; font-size:.82rem; color:var(--tx2); margin-top:6px; }
+  .leyenda i { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:5px; vertical-align:-1px; }
+  svg text { fill:var(--tx2); font:11px system-ui; }
+  .mapa { width:100%; height:auto; background:var(--bg); border-radius:8px; }
+  .franja { display:flex; gap:2px; height:30px; border-radius:6px; overflow:hidden; margin:4px 0 2px; }
+  .franja div { display:flex; align-items:center; justify-content:center; font:600 .72rem system-ui; color:#fff; min-width:3px; }
+  .franja .medio { color:#3a2a00; }
+  .fr-et { font-size:.82rem; color:var(--tx2); margin-top:10px; }
+  .barra { display:grid; grid-template-columns:120px 1fr 48px; gap:8px; align-items:center; font-size:.85rem; margin:5px 0; }
+  .barra .b { height:12px; background:var(--serie); border-radius:0 4px 4px 0; }
+  .barra .n { text-align:right; color:var(--tx2); font-variant-numeric:tabular-nums; }
+  .tabla { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:.86rem; }
+  th, td { padding:7px 8px; border-bottom:1px solid var(--grid); text-align:left; white-space:nowrap; }
+  th { color:var(--tx2); font-weight:600; font-size:.78rem; text-transform:uppercase; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .badge { display:inline-flex; align-items:center; gap:6px; font-weight:600; }
+  .badge::before { content:""; width:10px; height:10px; border-radius:50%; background:var(--sin); }
+  .badge.bajo::before { background:var(--bajo); } .badge.medio::before { background:var(--medio); } .badge.alto::before { background:var(--alto); }
+  .galeria { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px; }
+  .galeria figure { margin:0; background:var(--bg); border-radius:8px; overflow:hidden; border:1px solid var(--bd); }
+  .galeria img { width:100%; display:block; aspect-ratio:16/9; object-fit:cover; }
+  .galeria figcaption { padding:6px 8px; font-size:.8rem; }
+  .vacio { padding:30px; text-align:center; color:var(--tx2); }
+  [hidden] { display:none !important; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Reconocimiento de rutas con dron</h1>
+  <header>
+    <h1>Reconocimiento de rutas con dron</h1>
+    <nav>
+      <button id="tab-panel" aria-selected="true">Panel de decisión</button>
+      <button id="tab-envio" aria-selected="false">Enviar vuelo</button>
+    </nav>
+  </header>
 
-  <section>
-    <form id="f">
-      <label>Video del dron</label>
-      <input type="file" name="video" accept="video/*" required>
-      <label>Telemetría <small>(CSV o JSON: timestamp_ms, lat, lon, alt_m, tramo_id)</small></label>
-      <input type="file" name="telemetria" accept=".csv,.json" required>
-      <div class="fila">
-        <div>
-          <label>Tipo de ruta</label>
-          <select name="tipo_ruta">
-            <option value="general">General</option>
-            <option value="a_pie">A pie</option>
-            <option value="vehiculo">En vehículo</option>
-          </select>
-        </div>
-        <div>
-          <label>Nombre <small>(opcional)</small></label>
-          <input name="nombre" placeholder="Ruta al mirador">
-        </div>
-      </div>
-      <div class="fila">
-        <div>
-          <label>Inicio del video <small>(epoch ms, opcional)</small></label>
-          <input name="video_start_epoch_ms" inputmode="numeric" placeholder="1760000000000">
-        </div>
-        <div>
-          <label>Offset <small>(ms)</small></label>
-          <input name="offset_ms" inputmode="numeric" value="0">
-        </div>
-      </div>
-      <label>Token <small>(solo si el servidor tiene API_TOKEN)</small></label>
-      <input id="token" type="password" autocomplete="off">
-      <button id="btn">Enviar vuelo</button>
-      <progress id="subida" max="1" value="0" hidden></progress>
-      <div id="msg"></div>
-    </form>
-  </section>
+  <!-- ===================================================== PANEL -->
+  <div id="vista-panel">
+    <div class="selector">
+      <label for="recorrido" style="margin:0">Recorrido</label>
+      <select id="recorrido"></select>
+      <small id="meta"></small>
+    </div>
+    <div id="panel"><div class="card vacio">Cargando…</div></div>
+  </div>
 
-  <section>
-    <div class="top"><strong>Vuelos recibidos</strong><a href="#" id="recargar">actualizar</a></div>
-    <div id="lista"><small>Cargando…</small></div>
-  </section>
+  <!-- ===================================================== ENVÍO -->
+  <div id="vista-envio" hidden>
+    <section>
+      <form id="f">
+        <label>Video del dron</label>
+        <input type="file" name="video" accept="video/*" required>
+        <label>Telemetría <small>(CSV o JSON: timestamp_ms, lat, lon, alt_m, tramo_id)</small></label>
+        <input type="file" name="telemetria" accept=".csv,.json" required>
+        <div class="fila">
+          <div>
+            <label>Tipo de ruta</label>
+            <select name="tipo_ruta">
+              <option value="general">General</option>
+              <option value="a_pie">A pie</option>
+              <option value="vehiculo">En vehículo</option>
+            </select>
+          </div>
+          <div>
+            <label>Nombre <small>(opcional)</small></label>
+            <input name="nombre" placeholder="Ruta al mirador">
+          </div>
+        </div>
+        <div class="fila">
+          <div>
+            <label>Inicio del video <small>(epoch ms, opcional)</small></label>
+            <input name="video_start_epoch_ms" inputmode="numeric" placeholder="1760000000000">
+          </div>
+          <div>
+            <label>Offset <small>(ms)</small></label>
+            <input name="offset_ms" inputmode="numeric" value="0">
+          </div>
+        </div>
+        <label>Token <small>(solo si el servidor tiene API_TOKEN)</small></label>
+        <input id="token" type="password" autocomplete="off">
+        <button class="prim" id="btn">Enviar vuelo</button>
+        <progress id="subida" max="1" value="0" hidden></progress>
+        <div id="msg"></div>
+      </form>
+    </section>
+    <section>
+      <div class="top"><strong>Vuelos recibidos</strong><a href="#" id="recargar">actualizar</a></div>
+      <div id="lista"><small>Cargando…</small></div>
+    </section>
+  </div>
 </main>
 <script>
 const $ = s => document.querySelector(s);
@@ -90,7 +163,167 @@ const tok = () => tokenInput.value.trim();
 const hdr = () => tok() ? { 'X-API-Key': tok() } : {};
 const q = () => tok() ? '?token=' + encodeURIComponent(tok()) : '';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const nf = new Intl.NumberFormat('es-PE', { maximumFractionDigits: 1 });
+const RIESGO = { bajo: 'Bajo', medio: 'Medio', alto: 'Alto' };
 
+// ------------------------------------------------------------- pestañas
+function mostrar(v) {
+  $('#vista-panel').hidden = v !== 'panel'; $('#vista-envio').hidden = v !== 'envio';
+  $('#tab-panel').setAttribute('aria-selected', v === 'panel'); $('#tab-envio').setAttribute('aria-selected', v === 'envio');
+  try { localStorage.setItem('vista', v); } catch (e) {}
+  if (v === 'envio') cargar();
+}
+$('#tab-panel').onclick = () => mostrar('panel');
+$('#tab-envio').onclick = () => mostrar('envio');
+
+// ------------------------------------------------------------- formato
+function tiempo(s) {
+  if (s == null) return '—';
+  s = Math.round(s); const m = Math.floor(s / 60), r = s % 60;
+  return m ? `${m} min ${String(r).padStart(2, '0')} s` : `${r} s`;
+}
+function distancia(m) {
+  if (m == null) return '—';
+  return m >= 1000 ? `${nf.format(m / 1000)} km` : `${nf.format(m)} m`;
+}
+
+// ------------------------------------------------------------- panel
+let grupoActual = null, refresco = null;
+
+async function cargarGrupos() {
+  try {
+    const r = await fetch('/api/dashboard', { headers: hdr() });
+    if (!r.ok) throw new Error(r.status);
+    const gs = await r.json();
+    const sel = $('#recorrido');
+    if (!gs.length) { sel.innerHTML = ''; $('#panel').innerHTML = '<div class="card vacio">Aún no hay vuelos procesados. Envía uno en la pestaña «Enviar vuelo» o sincroniza la estación de tierra.</div>'; return; }
+    let guardado = null; try { guardado = localStorage.getItem('grupo'); } catch (e) {}
+    const elegido = grupoActual || (gs.some(g => g.grupo === guardado) ? guardado : gs[0].grupo);
+    sel.innerHTML = gs.map(g => `<option value="${esc(g.grupo)}" ${g.grupo === elegido ? 'selected' : ''}>${esc(g.nombre)} · ${g.vuelos} vuelo${g.vuelos > 1 ? 's' : ''}</option>`).join('');
+    cargarPanel(elegido);
+  } catch (e) { $('#panel').innerHTML = `<div class="card vacio">No se pudo cargar el panel (${esc(e.message)}). ¿Falta el token?</div>`; }
+}
+$('#recorrido').onchange = e => cargarPanel(e.target.value);
+
+async function cargarPanel(grupo) {
+  grupoActual = grupo; try { localStorage.setItem('grupo', grupo); } catch (e) {}
+  const r = await fetch('/api/dashboard/' + encodeURIComponent(grupo), { headers: hdr() });
+  if (!r.ok) { $('#panel').innerHTML = `<div class="card vacio">Error ${r.status}</div>`; return; }
+  const d = await r.json();
+  $('#meta').textContent = `Tipo de ruta: ${d.tipo_ruta.replace('_', ' ')} · actualizado ${new Date().toLocaleTimeString('es-PE')}`;
+  $('#panel').innerHTML = render(d);
+  clearTimeout(refresco); refresco = setTimeout(cargarGrupos, 30000);
+}
+
+function render(d) {
+  const k = d.kpis, dc = d.decision;
+  const icono = { recomendable: '✓', precaucion: '!', no_recomendable: '✕' }[dc.veredicto];
+  const viables = k.tramos_por_riesgo.bajo;
+  const tiles = [
+    ['Tiempo de vuelo', tiempo(k.tiempo_vuelo_s), `${k.vuelos} vuelo(s) · ${tiempo(k.tiempo_analizado_s)} con video`],
+    ['Distancia (GPS)', distancia(k.distancia_m), `GPS en ${nf.format(k.pct_gps)} % de los fotogramas`],
+    ['Tramos viables', `${viables} de ${k.tramos}`, `${nf.format(k.pct_viable)} % del tiempo analizado · ${distancia(k.distancia_por_riesgo.bajo)}`],
+    ['Precipicios', k.tramos_con_precipicio, k.frames_precipicio ? `${k.frames_precipicio} fotogramas confirmados` : 'ninguno confirmado'],
+    ['Personas', `máx. ${k.personas_max}`, `aglomeración en ${k.frames_aglomeracion} fotogramas`],
+    ['Obstáculos', k.obstaculos, `${k.frames_terreno_peligroso} fotogramas de terreno peligroso`],
+    ['Vehículos', k.frames_vehiculos, 'fotogramas con vehículos'],
+    ['Batería usada', k.bateria_consumida_pct != null ? `${nf.format(k.bateria_consumida_pct)} %` : '—',
+      k.altitud_max_m != null ? `altitud máx. ${nf.format(k.altitud_max_m)} m` : ''],
+    ['Incidencias', k.incidencias, 'paradas, errores de aterrizaje…'],
+  ];
+  return `
+  <div class="card veredicto ${dc.veredicto}">
+    <div class="icono" aria-hidden="true">${icono}</div>
+    <div>
+      <small>Veredicto para ruta ${esc(d.tipo_ruta.replace('_', ' '))}</small>
+      <h2>${esc(dc.texto)}</h2>
+      <ul>${dc.motivos.map(m => `<li>${esc(m)}</li>`).join('')}</ul>
+      <div class="avisos">${dc.avisos.map(esc).join('<br>')}</div>
+    </div>
+  </div>
+  <div class="kpis">${tiles.map(([et, v, det]) => `<div class="kpi"><div class="et">${et}</div><div class="v">${esc(v)}</div><div class="d">${esc(det)}</div></div>`).join('')}</div>
+  <div class="grid2">
+    <div class="card"><h2>Ruta por nivel de riesgo</h2>${mapa(d)}${leyenda()}</div>
+    <div class="card"><h2>Tramos viables</h2>${franjas(d)}
+      <h2 style="margin-top:18px">Terreno observado</h2>${terreno(d.terreno)}</div>
+  </div>
+  <div class="card"><h2>Detalle por tramo</h2><div class="tabla">${tabla(d.tramos)}</div></div>
+  <div class="card"><h2>Hallazgos críticos</h2>${galeria(d.criticos)}</div>`;
+}
+
+function leyenda() {
+  return `<div class="leyenda">${['bajo', 'medio', 'alto'].map(r => `<span><i style="background:var(--${r})"></i>${RIESGO[r]}${r === 'bajo' ? ' (viable)' : ''}</span>`).join('')}<span><i style="background:var(--alto);border-radius:50%"></i>Hallazgo crítico</span></div>`;
+}
+
+function mapa(d) {
+  const pts = d.ruta;
+  if (pts.length < 2) return '<div class="vacio">Sin posiciones GPS para dibujar la ruta.</div>';
+  const lat0 = pts.reduce((a, p) => a + p.lat, 0) / pts.length, kx = Math.cos(lat0 * Math.PI / 180) * 111320, ky = 110540;
+  const xy = p => [(p.lon - pts[0].lon) * kx, -(p.lat - pts[0].lat) * ky];
+  const P = pts.map(xy), xs = P.map(p => p[0]), ys = P.map(p => p[1]);
+  let [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const span = Math.max(x1 - x0, y1 - y0, 10);                 // mínimo 10 m para no exagerar el ruido GPS
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, W = 640, H = 420, pad = 30;
+  const s = Math.min((W - 2 * pad) / span, (H - 2 * pad) / span);
+  const T = ([x, y]) => [W / 2 + (x - cx) * s, H / 2 + (y - cy) * s];
+  let lineas = '', run = [], ant = null;
+  const cerrar = () => { if (run.length > 1) lineas += `<polyline points="${run.map(p => p.join(',')).join(' ')}" fill="none" stroke="var(--${ant.riesgo})" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><title>Vuelo ${ant.vuelo} · tramo ${ant.tramo} · riesgo ${ant.riesgo}</title></polyline>`; };
+  pts.forEach((p, i) => {
+    const t = T(P[i]);
+    if (ant && (p.riesgo !== ant.riesgo || p.vuelo !== ant.vuelo)) { if (p.vuelo === ant.vuelo) run.push(t); cerrar(); run = p.vuelo === ant.vuelo ? [run[run.length - 1]] : []; }
+    run.push(t); ant = p;
+  });
+  cerrar();
+  const crit = d.criticos.filter(c => c.lat != null).map(c => {
+    const [x, y] = T(xy(c));
+    return `<circle cx="${x}" cy="${y}" r="6.5" fill="var(--alto)" stroke="var(--card)" stroke-width="2"><title>${esc(c.tipo)} · vuelo ${esc(c.vuelo)} · tramo ${c.tramo}${c.t_vuelo_s != null ? ' · t=' + c.t_vuelo_s + ' s' : ''}</title></circle>`;
+  }).join('');
+  const [ix, iy] = T(P[0]), [fx, fy] = T(P[P.length - 1]);
+  const barra = [5, 10, 20, 50, 100, 200, 500, 1000].find(m => m * s >= 60) || 1000;
+  return `<svg class="mapa" viewBox="0 0 ${W} ${H}" role="img" aria-label="Mapa de la ruta coloreado por nivel de riesgo">
+    ${lineas}${crit}
+    <circle cx="${ix}" cy="${iy}" r="5" fill="var(--card)" stroke="var(--tx)" stroke-width="2"/><text x="${ix + 8}" y="${iy - 8}">Inicio</text>
+    <rect x="${fx - 5}" y="${fy - 5}" width="10" height="10" fill="var(--tx)"/><text x="${fx + 8}" y="${fy - 8}">Fin</text>
+    <line x1="${W - pad - barra * s}" y1="${H - 14}" x2="${W - pad}" y2="${H - 14}" stroke="var(--tx2)" stroke-width="2"/>
+    <text x="${W - pad}" y="${H - 20}" text-anchor="end">${barra} m</text>
+    <text x="${pad}" y="${H - 10}">N ↑</text>
+  </svg>`;
+}
+
+function franjas(d) {
+  const porVuelo = {};
+  d.tramos.forEach(t => (porVuelo[t.n_vuelo] ??= []).push(t));
+  return Object.entries(porVuelo).map(([n, ts]) => {
+    const tot = ts.reduce((a, t) => a + (t.duracion_s || 0), 0) || 1;
+    return `<div class="fr-et">Vuelo ${n} · ${esc(ts[0].vuelo)}</div><div class="franja">${ts.map(t =>
+      `<div class="${t.riesgo}" style="flex:${(t.duracion_s || 0) / tot};background:var(--${t.riesgo})" title="Tramo ${t.tramo}: riesgo ${t.riesgo}, ${tiempo(t.duracion_s)}, ${distancia(t.distancia_m)}">T${t.tramo}</div>`).join('')}</div>`;
+  }).join('') + leyenda().replace('<span><i style="background:var(--alto);border-radius:50%"></i>Hallazgo crítico</span>', '');
+}
+
+function terreno(t) {
+  const tot = Object.values(t).reduce((a, b) => a + b, 0) || 1;
+  const max = Math.max(...Object.values(t), 1);
+  return Object.entries(t).slice(0, 8).map(([c, n]) => `<div class="barra"><span>${esc(c.replace(/_/g, ' '))}</span>
+    <div><div class="b" style="width:${100 * n / max}%" title="${n} fotogramas"></div></div><span class="n">${Math.round(100 * n / tot)} %</span></div>`).join('');
+}
+
+function tabla(ts) {
+  return `<table><thead><tr><th>Vuelo</th><th>Tramo</th><th>Riesgo</th><th>Duración</th><th>Distancia</th>
+    <th>Personas máx.</th><th>Aglomeración</th><th>Vehículos</th><th>Obstáculos</th><th>Precipicio</th><th>Terreno</th><th></th></tr></thead><tbody>${
+    ts.map(t => `<tr><td>${t.n_vuelo}</td><td>${t.tramo}</td><td><span class="badge ${t.riesgo}">${RIESGO[t.riesgo]}</span></td>
+      <td class="num">${tiempo(t.duracion_s)}</td><td class="num">${distancia(t.distancia_m)}</td><td class="num">${t.personas_max}</td>
+      <td class="num">${t.aglomeracion}</td><td class="num">${t.vehiculos}</td><td class="num">${t.obstaculos}</td>
+      <td class="num">${t.precipicios ? '⚠ ' + t.precipicios : '—'}</td><td>${esc(t.terreno.replace(/_/g, ' '))}</td>
+      <td><a href="${t.informe}${q()}">informe</a></td></tr>`).join('')}</tbody></table>`;
+}
+
+function galeria(cs) {
+  if (!cs.length) return '<div class="vacio">Sin hallazgos críticos.</div>';
+  return `<div class="galeria">${cs.map(c => `<figure><a href="${c.imagen}${q()}" target="_blank"><img loading="lazy" src="${c.imagen}${q()}" alt="${esc(c.tipo)}"></a>
+    <figcaption><span class="badge ${c.riesgo}">${esc(c.tipo)}</span><br><small>Vuelo ${esc(c.vuelo)} · tramo ${c.tramo}${c.t_vuelo_s != null ? ' · t=' + c.t_vuelo_s + ' s' : ''}${c.lat != null ? '<br>' + c.lat.toFixed(6) + ', ' + c.lon.toFixed(6) : ''}</small></figcaption></figure>`).join('')}</div>`;
+}
+
+// ------------------------------------------------------------- envío (sin cambios)
 $('#f').addEventListener('submit', ev => {
   ev.preventDefault();
   try { localStorage.setItem('token', tok()); } catch (e) {}
@@ -133,7 +366,10 @@ async function cargar() {
   } catch (e) { $('#lista').innerHTML = '<small class="error">Sin conexión con el servidor</small>'; }
 }
 $('#recargar').onclick = e => { e.preventDefault(); cargar(); };
-cargar();
+
+let vista = 'panel'; try { vista = localStorage.getItem('vista') || 'panel'; } catch (e) {}
+mostrar(vista);
+cargarGrupos();
 </script>
 </body>
 </html>

@@ -47,6 +47,18 @@ def _r(x, n):
     return None if x is None else round(x, n)
 
 
+def confirmar_precipicios(df):
+    """Un precipicio se confirma si la probabilidad supera el umbral en N fotogramas SEGUIDOS del
+    mismo video y el dron no está casi a ras de suelo (despegue/aterrizaje)."""
+    prob = pd.to_numeric(df.get("precipicio_prob"), errors="coerce").fillna(0.0) \
+        if "precipicio_prob" in df else pd.Series(0.0, index=df.index)
+    alto = df["alt_m"].isna() | (df["alt_m"] >= config.ALTURA_MIN_TERRENO_M)
+    cand = (prob >= config.UMBRAL_PRECIPICIO) & alto
+    racha = cand.groupby([df["video"], (~cand).cumsum()]).transform("sum")   # largo de cada racha
+    df["precipicio"] = cand & (racha >= config.MIN_FRAMES_PRECIPICIO)
+    return df
+
+
 def procesar_segmentos(segmentos, muestras, dir_salida, ventana=None, analizador=None,
                        progreso=_nada, extra_info=None):
     """Etapa 1 general. `segmentos`: lista de {"ruta", "inicio_ms", "nombre", "origen_inicio"}.
@@ -82,6 +94,10 @@ def procesar_segmentos(segmentos, muestras, dir_salida, ventana=None, analizador
                 continue
             tel = linea.en(ts_ms)
             res = analizador.analizar(frame)
+            if (res["terreno"] in config.TERRENO_PELIGROSO and tel["alt_m"] is not None
+                    and tel["alt_m"] < config.ALTURA_MIN_TERRENO_M):   # cámara casi a ras de suelo
+                res.update(terreno="suelo_cercano", anotado=res["anotado"] if res["n_obstaculos"]
+                           + res["n_personas"] + res["n_vehiculos"] > 0 else None)
             ruta_img = ""
             if res["anotado"] is not None:
                 ruta_img = f"frames/{pref}_f{idx:06d}.jpg"
@@ -98,7 +114,9 @@ def procesar_segmentos(segmentos, muestras, dir_salida, ventana=None, analizador
                 "aglomeracion": res["aglomeracion"], "conf_max": round(res["conf_max"], 3),
                 "conteo": json.dumps(res["conteo"], ensure_ascii=False),
                 "terreno": res["terreno"], "terreno_conf": round(res["terreno_conf"], 3),
-                "terreno_metodo": res["terreno_metodo"], "imagen": ruta_img,
+                "terreno_metodo": res["terreno_metodo"],
+                "precipicio_prob": _r(res.get("precipicio_prob"), 3),
+                "imagen": ruta_img,
             })
             if len(filas) % 10 == 0:
                 progreso(min(len(filas) / esperados, 0.99), f"{len(filas)} fotogramas analizados")
@@ -106,10 +124,11 @@ def procesar_segmentos(segmentos, muestras, dir_salida, ventana=None, analizador
     if not filas:
         raise ValueError("Ningún fotograma del video cae dentro del vuelo (revisa la sincronía).")
 
-    df = pd.DataFrame(filas)
+    df = confirmar_precipicios(pd.DataFrame(filas))
     df.to_csv(dir_salida / "resultados_frames.csv", index=False, encoding="utf-8")
     fuera = int(df["telemetria_fuera_de_rango"].sum())
     info = {"video": ", ".join(i["video"] for i in infos), "videos": infos,
+            "fotogramas_precipicio": int(df["precipicio"].sum()),
             "fotogramas_analizados": len(df), "fotogramas_fuera_de_telemetria": fuera,
             "fotogramas_sin_gps": int(df["sin_gps"].sum()),
             "detector_propio": analizador.detector_propio,
