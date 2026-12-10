@@ -68,8 +68,28 @@ class Analizador:
             "conf_max": conf_max,
             "terreno": terreno, "terreno_conf": t_conf, "terreno_metodo": metodo,
             "precipicio_prob": p_prec,
-            "anotado": self._anotar(r.plot(), terreno, t_conf, p_prec) if hay_algo else None,
+            "anotado": self._anotar(r.plot(img=self._privacidad(frame, r)), terreno, t_conf, p_prec)
+                       if hay_algo else None,
         }
+
+    @staticmethod
+    def _privacidad(frame, r):
+        """Copia del fotograma con las personas difuminadas (no se guardan rostros identificables)."""
+        img = frame.copy()
+        if not config.PRIVACIDAD_DIFUMINAR_PERSONAS:
+            return img
+        h, w = img.shape[:2]
+        for caja in r.boxes:
+            if r.names[int(caja.cls[0])].lower() not in config.CLASES_PERSONA:
+                continue
+            x1, y1, x2, y2 = (int(v) for v in caja.xyxy[0])
+            x1, y1, x2, y2 = max(0, x1), max(0, y1), min(w, x2), min(h, y2)
+            if x2 - x1 < 2 or y2 - y1 < 2:
+                continue
+            zona = img[y1:y2, x1:x2]
+            k = max(15, (min(x2 - x1, y2 - y1) // 3) | 1)          # núcleo impar proporcional al tamaño
+            img[y1:y2, x1:x2] = cv2.GaussianBlur(zona, (k, k), 0)
+        return img
 
     @staticmethod
     def _anotar(img, terreno, conf, p_prec=None):

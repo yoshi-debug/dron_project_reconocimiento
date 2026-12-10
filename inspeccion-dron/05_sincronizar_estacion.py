@@ -23,8 +23,17 @@ from pathlib import Path
 import requests
 
 import config
+from src.mision import NOMBRE_VALIDO
 
 TIMEOUT = (5, 60)          # (conectar, leer) en segundos
+EXT_PERMITIDAS = {".json", ".csv", ".mp4", ".mov", ".mkv", ".avi"}
+MAX_BYTES = config.MAX_SUBIDA_MB * 1024 * 1024
+
+
+def nombre_seguro(nombre) -> bool:
+    """La estación es otra máquina: sus ids y nombres de archivo no se usan sin validar
+    (evita escribir fuera de la carpeta de la misión con nombres como '../../.bashrc')."""
+    return isinstance(nombre, str) and bool(NOMBRE_VALIDO.match(nombre)) and nombre not in (".", "..")
 
 
 def log(msg):
@@ -38,9 +47,17 @@ def descargar(sesion, url, destino: Path, tam_local=None) -> bool:
         tam = int(r.headers.get("content-length", -1))
         if tam_local is not None and tam == tam_local:
             return False
+        if tam > MAX_BYTES:
+            raise ValueError(f"{destino.name}: {tam} bytes supera el límite")
         tmp = destino.with_name(destino.name + ".part")
+        total = 0
         with open(tmp, "wb") as f:
             for bloque in r.iter_content(1024 * 1024):
+                total += len(bloque)
+                if total > MAX_BYTES:                     # el servidor podría mentir en content-length
+                    f.close()
+                    tmp.unlink(missing_ok=True)
+                    raise ValueError(f"{destino.name}: supera el límite de {config.MAX_SUBIDA_MB} MB")
                 f.write(bloque)
         tmp.replace(destino)
         fecha = r.headers.get("last-modified")
@@ -54,13 +71,22 @@ def sincronizar(estacion, mision, fecha, sesion) -> list[str]:
     vuelos = sesion.get(f"{estacion}/api/flights", timeout=TIMEOUT).json()
     elegidos = [v for v in vuelos if f"_{fecha}_" in v["id"] and v.get("files")]
     cambios = []
+    base = (config.DIR_MISIONES / mision).resolve()
     for v in sorted(elegidos, key=lambda x: x.get("started_at_ms") or 0):
-        d = config.DIR_MISIONES / mision / v["id"]
+        if not nombre_seguro(v.get("id")):
+            log(f"AVISO: se ignora un vuelo con id no válido: {str(v.get('id'))[:40]!r}")
+            continue
+        d = (base / v["id"]).resolve()
+        if d.parent != base:
+            continue
         d.mkdir(parents=True, exist_ok=True)
         nuevos = []
         archivos = [f for f in v["files"] if f != "resumen.json"] + ["resumen.json"]   # resumen al final
         for nombre in archivos:
             if nombre not in v["files"]:
+                continue
+            if not nombre_seguro(nombre) or Path(nombre).suffix.lower() not in EXT_PERMITIDAS:
+                log(f"AVISO: se ignora el archivo {str(nombre)[:40]!r} de {v['id']} (nombre o tipo no permitido)")
                 continue
             local = d / nombre
             tam_local = local.stat().st_size if local.exists() and nombre.endswith(".mp4") else None
@@ -94,11 +120,17 @@ def main():
     ap.add_argument("--procesar", action="store_true", help="Generar el informe de cada vuelo con video")
     ap.add_argument("--tipo-ruta", choices=["a_pie", "vehiculo", "general"], default="general")
     ap.add_argument("--sin-llm", action="store_true", help="Informe con plantillas (sin Internet)")
-    ap.add_argument("--token", default=os.getenv("STATION_TOKEN", ""),
-                    help="Token de la estación si tiene acceso protegido (o variable STATION_TOKEN)")
+    ap.add_argument("--token", default="",
+                    help="Token de la estación. Mejor usa la variable STATION_TOKEN: los argumentos "
+                         "de un comando son visibles para otros usuarios del sistema (ps)")
     a = ap.parse_args()
     estacion = a.estacion.rstrip("/")
 
+    if a.token:
+        log("AVISO: --token es visible en la lista de procesos; prefiere la variable STATION_TOKEN.")
+    a.token = a.token or os.getenv("STATION_TOKEN", "")
+    if estacion.startswith("http://") and a.token:
+        log("AVISO: el token viaja sin cifrar (http). Úsalo solo en una red de confianza.")
     sesion = requests.Session()
     if a.token:
         sesion.headers["X-Station-Token"] = a.token

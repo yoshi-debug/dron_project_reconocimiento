@@ -102,3 +102,9 @@ PRECIPICIO_NEGATIVAS = [
 ]
 UMBRAL_PRECIPICIO = 0.60       # probabilidad mínima para considerar un fotograma "posible precipicio"
 MIN_FRAMES_PRECIPICIO = 2      # fotogramas SEGUIDOS necesarios para confirmarlo
+
+# ---------- Privacidad ----------
+# Difumina a las personas en las imágenes que se GUARDAN (el análisis usa la imagen original).
+PRIVACIDAD_DIFUMINAR_PERSONAS = os.getenv("PRIVACIDAD_DIFUMINAR_PERSONAS", "1") == "1"
+# Si es 0, al LLM no se le envían coordenadas GPS (el informe usa "sin dato" en su lugar).
+LLM_ENVIAR_COORDENADAS = os.getenv("LLM_ENVIAR_COORDENADAS", "1") == "1"

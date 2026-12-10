@@ -6,3 +6,6 @@ salida/
 data/entrada/*.mp4
 data/demo/*.mp4
 vuelos/**/*.mp4
+.api_token
+logs/
+certs/

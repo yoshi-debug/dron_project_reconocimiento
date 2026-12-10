@@ -6,18 +6,20 @@ Contrato completo de la API en API_CELULAR.md
 """
 import html
 import json
+import os
 import shutil
 import tempfile
-import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 import markdown
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 
 import config
-from servidor import trabajos
+from servidor import seguridad, trabajos, validacion
+from servidor.seguridad import autorizar, auditar, limitar_subidas
 from src.pipeline import TIPOS_RUTA
 from src.mision import NOMBRE_VALIDO
 from src.telemetria import cargar_telemetria, leer_filas
@@ -29,17 +31,18 @@ STATIC = Path(__file__).parent / "static"
 
 @asynccontextmanager
 async def lifespan(_app):
+    seguridad.endurecer_permisos()
+    auditar(None, "servidor_iniciado", confiar_local=seguridad.CONFIAR_LOCAL)
     trabajos.iniciar_trabajador()
     yield
 
 
-app = FastAPI(title="Reconocimiento de rutas con dron", version="1.0", lifespan=lifespan)
-
-
-def autorizar(x_api_key: str | None = Header(None), token: str | None = Query(None)):
-    """Si API_TOKEN está en .env, exige la cabecera X-API-Key (o ?token= en el navegador)."""
-    if config.API_TOKEN and config.API_TOKEN not in (x_api_key, token):
-        raise HTTPException(401, "Falta o es incorrecta la cabecera X-API-Key")
+# /docs y /openapi.json describen toda la API: solo se publican si se pide con DOCS=1
+_DOCS = os.getenv("DOCS") == "1"
+app = FastAPI(title="Reconocimiento de rutas con dron", version="1.0", lifespan=lifespan,
+              docs_url="/docs" if _DOCS else None, redoc_url=None,
+              openapi_url="/openapi.json" if _DOCS else None)
+app.middleware("http")(seguridad.cabeceras_seguridad)
 
 
 def _guardar(subida: UploadFile, destino: Path, limite_mb: int):
@@ -76,11 +79,43 @@ def _estado_o_404(vuelo_id):
 # ------------------------------------------------------------------ API
 @app.get("/api/salud")
 def salud():
-    return {"ok": True, "llm": config.LLM_PROVIDER, "requiere_token": bool(config.API_TOKEN)}
+    return {"ok": True}
 
 
-@app.post("/api/vuelos", status_code=202, dependencies=[Depends(autorizar)])
+# ------------------------------------------------------------------ sesión del navegador
+@app.get("/api/sesion")
+def estado_sesion(request: Request):
+    return {"autenticado": seguridad.es_local(request)
+            or seguridad.sesion_valida(request.cookies.get(seguridad.COOKIE)),
+            "local": seguridad.es_local(request)}
+
+
+@app.post("/api/sesion")
+def iniciar_sesion(request: Request, datos: dict = Body(...)):
+    ip = seguridad.ip_cliente(request)
+    if seguridad._bloqueada(ip):
+        raise HTTPException(429, "Demasiados intentos fallidos; espera unos minutos.")
+    if not seguridad.token_valido(str(datos.get("token", ""))):
+        seguridad.registrar_fallo(request, "inicio de sesión con token incorrecto")
+        raise HTTPException(401, "Token incorrecto")
+    resp = JSONResponse({"autenticado": True})
+    seguridad.poner_cookie(resp, seguridad.crear_sesion(), request.url.scheme == "https")
+    auditar(request, "sesion_iniciada")
+    return resp
+
+
+@app.delete("/api/sesion")
+def cerrar_sesion(request: Request):
+    seguridad.cerrar_sesion(request.cookies.get(seguridad.COOKIE))
+    resp = JSONResponse({"autenticado": False})
+    resp.delete_cookie(seguridad.COOKIE, path="/")
+    auditar(request, "sesion_cerrada")
+    return resp
+
+
+@app.post("/api/vuelos", status_code=202, dependencies=[Depends(autorizar), Depends(limitar_subidas)])
 def subir_vuelo(
+    request: Request,
     video: UploadFile = File(..., description="Video del dron"),
     telemetria: UploadFile | None = File(None, description="CSV o JSON de telemetría"),
     telemetria_json: str | None = Form(None, description="Telemetría como texto JSON (alternativa)"),
@@ -126,15 +161,18 @@ def subir_vuelo(
 
         archivo_video = f"video{ext_v}"
         bytes_video = _guardar(video, d / archivo_video, config.MAX_SUBIDA_MB)
+        validacion.exigir_video(d / archivo_video, video.filename)
     except BaseException:
         shutil.rmtree(d, ignore_errors=True)
         raise
 
+    nombre = validacion.texto_libre(nombre)
+    auditar(request, "vuelo_subido", vuelo=vuelo_id, bytes=bytes_video)
     est = trabajos.crear(vuelo_id, {
         "nombre": nombre, "tipo_ruta": tipo_ruta, "offset_ms": offset_ms,
         "video_start_epoch_ms": video_start_epoch_ms, "meta": meta_dict,
         "archivo_video": archivo_video, "archivo_telemetria": archivo_tel,
-        "video_original": video.filename, "bytes_video": bytes_video,
+        "video_original": validacion.texto_libre(video.filename), "bytes_video": bytes_video,
         "muestras_telemetria": len(muestras),
     })
     return {"id": vuelo_id, "estado": est["estado"], "urls": _urls(vuelo_id)}
@@ -152,9 +190,11 @@ def estado_vuelo(vuelo_id: str):
     return _estado_o_404(vuelo_id)
 
 
-@app.post("/api/vuelos/{vuelo_id}/reintentar", status_code=202, dependencies=[Depends(autorizar)])
-def reintentar(vuelo_id: str):
+@app.post("/api/vuelos/{vuelo_id}/reintentar", status_code=202,
+          dependencies=[Depends(autorizar), Depends(limitar_subidas)])
+def reintentar(request: Request, vuelo_id: str):
     est = _estado_o_404(vuelo_id)
+    auditar(request, "reintento", vuelo=vuelo_id)
     if est["estado"] in trabajos.ESTADOS_PENDIENTES:
         raise HTTPException(409, "El vuelo ya está en proceso")
     trabajos.crear(vuelo_id, est["parametros"])
@@ -213,12 +253,14 @@ def _tipo_ruta_mision(d: Path, tipo_ruta: str | None) -> str:
     return datos.get("tipo_ruta", "general")
 
 
-def _guardar_sesion(d_mision: Path, archivos: dict[str, bytes | UploadFile]) -> str:
-    """archivos: nombre -> contenido. Debe incluir resumen.json; la carpeta es su flight_id."""
+def _guardar_sesion(d_mision: Path, archivos: dict[str, Path | UploadFile]) -> str:
+    """archivos: nombre -> contenido (archivo en disco o subida). Debe incluir resumen.json."""
     if "resumen.json" not in archivos:
         raise HTTPException(422, "Cada sesión debe incluir resumen.json")
     bruto = archivos["resumen.json"]
-    bruto = bruto if isinstance(bruto, bytes) else bruto.file.read()
+    bruto = bruto.read_bytes() if isinstance(bruto, Path) else bruto.file.read(1024 * 1024 + 1)
+    if len(bruto) > 1024 * 1024:
+        raise HTTPException(413, "resumen.json demasiado grande")
     try:
         resumen = json.loads(bruto.decode("utf-8"))
         sesion = resumen["flight_id"]
@@ -233,10 +275,12 @@ def _guardar_sesion(d_mision: Path, archivos: dict[str, bytes | UploadFile]) -> 
             continue
         if not NOMBRE_VALIDO.match(nombre) or Path(nombre).suffix.lower() not in EXT_SESION:
             raise HTTPException(422, f"Archivo no permitido: {nombre!r}")
-        if isinstance(contenido, bytes):
-            (d / nombre).write_bytes(contenido)
+        if isinstance(contenido, Path):
+            validacion.copiar(contenido, d / nombre)
         else:
             _guardar(contenido, d / nombre, config.MAX_SUBIDA_MB)
+        if Path(nombre).suffix.lower() in EXT_VIDEO:
+            validacion.exigir_video(d / nombre, nombre)
     if "telemetria.csv" in archivos:
         try:
             leer_filas(d / "telemetria.csv")
@@ -255,19 +299,22 @@ def _resultado_mision(mision, d, sesiones, tipo_ruta, forzar=False):
             "urls": {"mision": f"/api/misiones/{mision}"}}
 
 
-@app.post("/api/misiones/{mision}/sesiones", status_code=202, dependencies=[Depends(autorizar)])
-def subir_sesion(mision: str, archivos: list[UploadFile] = File(..., description=(
+@app.post("/api/misiones/{mision}/sesiones", status_code=202,
+          dependencies=[Depends(autorizar), Depends(limitar_subidas)])
+def subir_sesion(request: Request, mision: str, archivos: list[UploadFile] = File(..., description=(
         "Archivos de UNA carpeta de sesión: resumen.json, telemetria.csv y sus videos")),
         tipo_ruta: str | None = Form(None)):
     """Sube una carpeta tierra_*/vuelo_* (los archivos tal cual, con su nombre original)."""
     d = _dir_mision(mision)
     tr = _tipo_ruta_mision(d, tipo_ruta)
     sesion = _guardar_sesion(d, {Path(a.filename or "").name: a for a in archivos})
+    auditar(request, "sesion_mision_subida", mision=mision, sesion=sesion, archivos=len(archivos))
     return _resultado_mision(mision, d, [sesion], tr)
 
 
-@app.post("/api/misiones/{mision}/zip", status_code=202, dependencies=[Depends(autorizar)])
-def subir_mision_zip(mision: str, archivo: UploadFile = File(..., description=(
+@app.post("/api/misiones/{mision}/zip", status_code=202,
+          dependencies=[Depends(autorizar), Depends(limitar_subidas)])
+def subir_mision_zip(request: Request, mision: str, archivo: UploadFile = File(..., description=(
         "ZIP con las carpetas de sesión (tierra_*/vuelo_*) de la misión")),
         tipo_ruta: str | None = Form(None)):
     d = _dir_mision(mision)
@@ -275,25 +322,19 @@ def subir_mision_zip(mision: str, archivo: UploadFile = File(..., description=(
     with tempfile.TemporaryDirectory() as tmp:
         ruta_zip = Path(tmp) / "m.zip"
         _guardar(archivo, ruta_zip, config.MAX_SUBIDA_MB)
-        try:
-            zf = zipfile.ZipFile(ruta_zip)
-        except zipfile.BadZipFile:
-            raise HTTPException(422, "El archivo no es un ZIP válido")
-        grupos: dict[str, dict[str, bytes]] = {}
-        for info in zf.infolist():
-            partes = [x for x in Path(info.filename).parts if x not in ("", ".")]
-            if info.is_dir() or len(partes) < 2 or partes[-1].startswith("."):
-                continue
-            grupos.setdefault(partes[-2], {})[partes[-1]] = zf.read(info)   # <sesion>/<archivo>
+        grupos = validacion.extraer_zip(ruta_zip, Path(tmp) / "x", config.MAX_SUBIDA_MB)
         if not grupos:
             raise HTTPException(422, "El ZIP no contiene carpetas de sesión")
         sesiones = [_guardar_sesion(d, g) for g in grupos.values() if "resumen.json" in g]
+    auditar(request, "mision_zip_subida", mision=mision, sesiones=len(sesiones))
     return _resultado_mision(mision, d, sesiones, tr)
 
 
-@app.post("/api/misiones/{mision}/procesar", status_code=202, dependencies=[Depends(autorizar)])
-def procesar_mision(mision: str, forzar: bool = False):
+@app.post("/api/misiones/{mision}/procesar", status_code=202,
+          dependencies=[Depends(autorizar), Depends(limitar_subidas)])
+def procesar_mision(request: Request, mision: str, forzar: bool = False):
     d = _dir_mision(mision)
+    auditar(request, "mision_procesar", mision=mision, forzar=forzar)
     if not d.exists():
         raise HTTPException(404, "Misión no encontrada")
     return _resultado_mision(mision, d, [], _tipo_ruta_mision(d, None), forzar=forzar)
@@ -346,14 +387,20 @@ def inicio():
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/app.js")
+def app_js():
+    return FileResponse(STATIC / "app.js", media_type="text/javascript")
+
+
 @app.get("/vuelos/{vuelo_id}", response_class=HTMLResponse, dependencies=[Depends(autorizar)])
-def informe_html(vuelo_id: str, token: str | None = None):
+def informe_html(vuelo_id: str):
     md = _ruta_lista(vuelo_id, "reporte.md").read_text(encoding="utf-8")
     cuerpo = markdown.markdown(html.escape(md, quote=False), extensions=["tables"])
-    q = f"?token={token}" if token else ""
+    base = f"/api/vuelos/{quote(vuelo_id)}/frames/"
     imgs = sorted((trabajos.dir_vuelo(vuelo_id) / "frames").glob("*.jpg"))[:24]
-    galeria = "".join(f'<figure><img loading="lazy" src="/api/vuelos/{vuelo_id}/frames/{i.name}{q}">'
-                      f"<figcaption>{i.stem}</figcaption></figure>" for i in imgs)
+    galeria = "".join(f'<figure><img loading="lazy" src="{base}{quote(i.name)}">'
+                      f"<figcaption>{html.escape(i.stem)}</figcaption></figure>" for i in imgs)
+    vuelo_id = html.escape(vuelo_id)
     if galeria:
         galeria = f"<h2>Fotogramas con detecciones</h2><div class=gal>{galeria}</div>"
     return f"""<!doctype html><html lang=es><meta charset=utf-8>

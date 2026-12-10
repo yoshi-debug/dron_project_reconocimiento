@@ -20,6 +20,7 @@ ESTACION="${ESTACION_DIR:-$(dirname "$RAIZ")/drone-ground-station}"
 MISION="${1:-ruta_$(date +%Y%m%d)}"
 TIPO_RUTA="${TIPO_RUTA:-general}"
 LOGS="$RAIZ/logs"
+umask 077
 mkdir -p "$LOGS"
 
 [ -x "$INSPECCION/venv/bin/python" ] || { echo "Falta el entorno de inspeccion-dron ($INSPECCION/venv)"; exit 1; }
@@ -40,8 +41,14 @@ trap terminar EXIT INT TERM
     exec .venv/bin/python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 ) > "$LOGS/estacion.log" 2>&1 &
 PIDS+=($!)
 
-# 2. Servidor de informes
-( cd "$INSPECCION" && exec venv/bin/uvicorn servidor.app:app --host 0.0.0.0 --port 8001 ) > "$LOGS/informes.log" 2>&1 &
+# 2. Servidor de informes (HTTPS si existe certificado: inspeccion-dron/tools/generar_certificado.sh)
+TLS=()
+ESQUEMA=http
+if [ -f "$INSPECCION/certs/servidor.crt" ] && [ -f "$INSPECCION/certs/servidor.key" ]; then
+  TLS=(--ssl-certfile certs/servidor.crt --ssl-keyfile certs/servidor.key)
+  ESQUEMA=https
+fi
+( cd "$INSPECCION" && exec venv/bin/uvicorn servidor.app:app --host 0.0.0.0 --port 8001 "${TLS[@]}" ) > "$LOGS/informes.log" 2>&1 &
 PIDS+=($!)
 
 for _ in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8000/api/health && break; sleep 1; done
@@ -55,7 +62,8 @@ IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo "================================================================"
 echo " Estación de tierra : http://$IP:8000   ← poner esta dirección en la app (botón PC)"
 echo " Panel de la estación: http://localhost:8000"
-echo " Informes            : http://localhost:8001"
+echo " Informes            : $ESQUEMA://$IP:8001   (desde otro equipo: token en inspeccion-dron/.api_token)"
+[ "$ESQUEMA" = http ] && echo " AVISO: informes sin cifrar en la red. Para HTTPS: inspeccion-dron/tools/generar_certificado.sh"
 echo " Misión              : inspeccion-dron/vuelos/$MISION   (tipo de ruta: $TIPO_RUTA)"
 echo " Logs                : $LOGS/"
 [ -n "$TOKEN" ] && echo " Token de la estación: activo (station_token.txt)"
@@ -64,6 +72,6 @@ echo "================================================================"
 # 3. Sincronizador (primer plano): copia cada vuelo nuevo y genera su informe
 ARGS=(--estacion http://127.0.0.1:8000 --mision "$MISION" --tipo-ruta "$TIPO_RUTA" --cada 15 --procesar)
 [ -n "${SIN_LLM:-}" ] && ARGS+=(--sin-llm)
-[ -n "$TOKEN" ] && ARGS+=(--token "$TOKEN")
 cd "$INSPECCION"
-venv/bin/python 05_sincronizar_estacion.py "${ARGS[@]}" 2>&1 | grep --line-buffered -vE "fotogramas analizados|HF Hub|^Video "
+# el token va por variable de entorno, no como argumento (los argumentos se ven con `ps`)
+STATION_TOKEN="$TOKEN" venv/bin/python 05_sincronizar_estacion.py "${ARGS[@]}" 2>&1 | grep --line-buffered -vE "fotogramas analizados|HF Hub|^Video "

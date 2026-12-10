@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Bloquea commits que incluyan secretos (el repositorio es público).
+# Activar una vez:  git config core.hooksPath inspeccion-dron/tools/hooks
+set -u
+raiz="$(git rev-parse --show-toplevel)"
+fallo=0
+archivos="$(git diff --cached --name-only --diff-filter=ACM)"
+
+# 1. Archivos que nunca deben versionarse
+while IFS= read -r f; do
+  case "$f" in
+    *.env|*/.env|.env|*.api_token|*station_token.txt|*.key|*.pem|*_PRIVADA.pdf)
+      echo "BLOQUEADO: '$f' es un archivo de secretos o privado."; fallo=1 ;;
+  esac
+done <<< "$archivos"
+
+# 2. Valores reales de las claves locales y patrones típicos de claves
+valores=()
+for env in "$raiz/inspeccion-dron/.env"; do
+  [ -f "$env" ] || continue
+  while IFS='=' read -r k v; do
+    v="${v%%#*}"; v="$(echo "$v" | tr -d ' "'"'")"
+    case "$k" in *KEY*|*TOKEN*) [ ${#v} -ge 12 ] && [[ "$v" != pega-tu* ]] && valores+=("$v") ;; esac
+  done < "$env"
+done
+[ -f "$raiz/inspeccion-dron/.api_token" ] && valores+=("$(tr -d '[:space:]' < "$raiz/inspeccion-dron/.api_token")")
+
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  contenido="$(git show ":$f" 2>/dev/null)" || continue
+  for v in "${valores[@]}"; do
+    if grep -qF -- "$v" <<< "$contenido"; then echo "BLOQUEADO: '$f' contiene una clave de tu .env."; fallo=1; fi
+  done
+  if grep -qE -- 'AIza[0-9A-Za-z_-]{35}|gsk_[A-Za-z0-9]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' <<< "$contenido"; then
+    echo "BLOQUEADO: '$f' parece contener una clave de API o una clave privada."; fallo=1
+  fi
+done <<< "$archivos"
+
+[ $fallo -eq 0 ] || { echo "Commit cancelado. Quita esos archivos con: git restore --staged <archivo>"; exit 1; }

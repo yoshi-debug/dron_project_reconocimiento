@@ -197,3 +197,7 @@ def procesar_ahora(jid: str):
     _cola.queue.remove(jid) if jid in _cola.queue else None
     _procesar(jid)
     return leer_estado(jid)
+
+
+def tamano_cola() -> int:
+    return _cola.qsize()

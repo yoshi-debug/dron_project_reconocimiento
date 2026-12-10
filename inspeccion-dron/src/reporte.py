@@ -101,7 +101,18 @@ def _llamar(sistema, usuario):
     return con_reintentos(lambda: f(sistema, usuario))
 
 
+def _sin_coordenadas(obj):
+    """Quita lat/lon antes de enviar datos a un servicio externo (LLM_ENVIAR_COORDENADAS=0)."""
+    if isinstance(obj, dict):
+        return {k: (None if k in ("lat", "lon") else _sin_coordenadas(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sin_coordenadas(v) for v in obj]
+    return obj
+
+
 def redactar_tramo(tramo, tipo_ruta="general"):
+    if not config.LLM_ENVIAR_COORDENADAS:
+        tramo = _sin_coordenadas(tramo)
     return _llamar(SYSTEM_PROMPT.format(tipo_ruta=tipo_ruta),
                    "Datos del tramo:\n" + json.dumps(tramo, ensure_ascii=False, indent=2))
 
